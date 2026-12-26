@@ -24,14 +24,23 @@ namespace RoguelikeToolkit.Entities.Scripting.Jint
         /// </summary>
         /// <remarks>
         /// Scripts are immutable, so every template value with the same source text shares one instance (and the parsed
-        /// program is shared by all script types, see <see cref="Script"/>): spawning N entities parses once.
+        /// program is shared by all script types, see <see cref="Script"/>): spawning N entities parses once. Saved entities
+        /// store the source text once and load through the same cache.
         /// </remarks>
         public static void Register()
         {
-            TemplateValueParsers.Register(static source => Scripts.GetOrAdd(source, static s => new Script(s)));
-            TemplateValueParsers.Register(static source => EntityScripts.GetOrAdd(source, static s => new EntityScript(s)));
-            TemplateValueParsers.Register(static source => ComponentScripts.GetOrAdd(source, static s => new EntityComponentScript(s)));
-            TemplateValueParsers.Register(static source => InteractionScripts.GetOrAdd(source, static s => new EntityInteractionScript(s)));
+            TemplateValueParsers.Register(
+                static source => Scripts.GetOrAdd(source, static s => new Script(s)),
+                static script => script.Source);
+            TemplateValueParsers.Register(
+                static source => EntityScripts.GetOrAdd(source, static s => new EntityScript(s)),
+                static script => script.Source);
+            TemplateValueParsers.Register(
+                static source => ComponentScripts.GetOrAdd(source, static s => new EntityComponentScript(s)),
+                static script => script.Source);
+            TemplateValueParsers.Register(
+                static source => InteractionScripts.GetOrAdd(source, static s => new EntityInteractionScript(s)),
+                static script => script.Source);
         }
     }
 }

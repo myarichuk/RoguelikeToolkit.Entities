@@ -16,9 +16,11 @@ namespace RoguelikeToolkit.Entities
     /// </remarks>
     public static class AotComponentRegistry
     {
-        // Everything the factory reflects over on a component type: interfaces (IValueComponent<T> detection),
-        // properties (member writes), fields (get-only auto-property backing fields), constructors (instantiation).
-        private const DynamicallyAccessedMemberTypes ReflectedMembers =
+        /// <summary>
+        /// Everything the library reflects over on a component type: interfaces (IValueComponent detection), properties
+        /// (member writes), fields (get-only auto-property backing fields, saving), constructors (instantiation).
+        /// </summary>
+        internal const DynamicallyAccessedMemberTypes ReflectedMembers =
             DynamicallyAccessedMemberTypes.Interfaces |
             DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties |
             DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields |

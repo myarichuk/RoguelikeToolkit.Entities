@@ -51,7 +51,7 @@ namespace RoguelikeToolkit.Entities.Factory
         /// </summary>
         /// <param name="entity">entity to set the component on</param>
         /// <param name="componentInstance">boxed component of the accessor's type</param>
-        public abstract void Set(in Entity entity, object componentInstance);
+        public abstract void Set(in Entity entity, object? componentInstance);
 
         /// <summary>
         /// Links the entity to the world's copy of the component, if the world has one.
@@ -66,7 +66,27 @@ namespace RoguelikeToolkit.Entities.Factory
         /// </summary>
         /// <param name="world">world to modify</param>
         /// <param name="componentInstance">boxed component of the accessor's type</param>
-        public abstract void SetOnWorld(World world, object componentInstance);
+        public abstract void SetOnWorld(World world, object? componentInstance);
+
+        /// <summary>
+        /// Reads the world's copy of the component.
+        /// </summary>
+        /// <param name="world">world to read</param>
+        /// <param name="component">the component (boxed, for value types)</param>
+        /// <returns>false if the world has no such component</returns>
+        public abstract bool TryGetFromWorld(World world, out object? component);
+
+        /// <summary>
+        /// Removes the world's copy of the component (no-op when absent).
+        /// </summary>
+        /// <param name="world">world to modify</param>
+        public abstract void RemoveFromWorld(World world);
+
+        /// <summary>
+        /// Disables the component of the entity: it stays there, but queries no longer see it.
+        /// </summary>
+        /// <param name="entity">entity to modify</param>
+        public abstract void Disable(in Entity entity);
 
         /// <summary>
         /// Returns the cached accessor for <paramref name="componentType"/>, creating it on first use.

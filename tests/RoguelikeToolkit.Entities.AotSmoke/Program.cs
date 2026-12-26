@@ -3,6 +3,7 @@ using RoguelikeToolkit.Entities;
 using RoguelikeToolkit.Entities.Components;
 using RoguelikeToolkit.Entities.Extensions;
 using RoguelikeToolkit.Entities.Factory;
+using RoguelikeToolkit.Entities.Persistence;
 using RoguelikeToolkit.Entities.Repository;
 using RoguelikeToolkit.Entities.Scripting.Jint;
 
@@ -14,6 +15,7 @@ AotComponentRegistry.Register<Speed>();
 AotComponentRegistry.Register<Weapon>();
 AotComponentRegistry.Register<Rules>();
 AotComponentRegistry.Register<Behavior>();
+AotComponentRegistry.Register<Diary>();
 
 // script members in templates (Behavior.OnHit/Regen) parse through the Jint package's template parsers
 EntityScripting.Register();
@@ -88,6 +90,38 @@ using (var host = new ScriptHost(new ScriptHostOptions { ReferenceTypes = new[] 
 
 Check(repository.GetByTags("AI", "CanMove").Count() >= 1, "tag query");
 
+// saving and loading: fields through reflection, collections created at runtime
+goblin.Set(new Diary
+{
+    Turns = new[] { 1, 2 },
+    Notes = new List<int> { 3 },
+    Seen = new HashSet<int> { 4, 5 },
+    Kills = new Dictionary<string, int> { ["Orc"] = 6 },
+    Rolls = new List<double> { 0.5 },
+    Friend = world.First(entity => entity != goblin),
+});
+using (var stream = new MemoryStream())
+{
+    new EntityPersistence(world).Save(stream);
+    stream.Position = 0;
+    using var loadedWorld = new World();
+    new EntityPersistence(loadedWorld).Load(stream);
+
+    var loaded = loadedWorld.First(entity => entity.Has<Diary>());
+    var diary = loaded.Get<Diary>();
+    Check(loadedWorld.Count() == world.Count(), "loaded entity count");
+    Check(loaded.Get<Health>().Current == 13 && loaded.Get<Speed>().Value == 5, "loaded structs");
+    Check(loaded.Get<Stats>().Nested.Label == "lucky" && loaded.Get<Inventory>().Bag?.Slots == 4, "loaded nested values");
+    Check(loaded.Get<Weapon>().Damage?.Expression == "1d4+1", "loaded dice");
+    Check(ReferenceEquals(loaded.Get<Behavior>().OnHit, goblin.Get<Behavior>().OnHit), "loaded script");
+    Check(ReferenceEquals(loaded.Get<Rules>(), loadedWorld.Get<Rules>()), "loaded global component");
+    Check(loaded.HasTags(new[] { "AI", "Goblin" }), "loaded tags");
+    Check(
+        diary.Turns?.Sum() == 3 && diary.Notes?.Single() == 3 && diary.Seen?.Sum() == 9 && diary.Kills?["Orc"] == 6 && diary.Rolls?.Single() == 0.5,
+        "loaded collections");
+    Check(diary.Friend.IsAlive && diary.Friend.World == loadedWorld, "loaded entity reference");
+}
+
 Directory.Delete(dir, recursive: true);
 
 // expected: one first-write-wins warning per extra spawn of the global Rules component, nothing else
@@ -156,6 +190,22 @@ public class Behavior
     public EntityScript? OnHit { get; set; }
 
     public EntityComponentScript? Regen { get; set; }
+}
+
+[Component]
+public class Diary
+{
+    public int[]? Turns { get; set; }
+
+    public List<int>? Notes { get; set; }
+
+    public HashSet<int>? Seen { get; set; }
+
+    public Dictionary<string, int>? Kills { get; set; }
+
+    public IReadOnlyList<double>? Rolls { get; set; }
+
+    public Entity Friend { get; set; }
 }
 
 [Component(IsGlobal = true)]

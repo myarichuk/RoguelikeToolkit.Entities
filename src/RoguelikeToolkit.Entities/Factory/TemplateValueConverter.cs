@@ -87,7 +87,15 @@ namespace RoguelikeToolkit.Entities.Factory
             throw Unsupported(value, destType);
         }
 
-        private static bool TryParseWellKnown(string text, Type targetType, out object result)
+        /// <summary>
+        /// Parses text into one of the BCL types templates support out of the box.
+        /// </summary>
+        /// <param name="text">source text</param>
+        /// <param name="targetType">type to produce</param>
+        /// <param name="result">the parsed value</param>
+        /// <returns>false if <paramref name="targetType"/> is none of these types</returns>
+        /// <exception cref="FormatException">the text is not valid for the type</exception>
+        internal static bool TryParseWellKnown(string text, Type targetType, out object result)
         {
             var invariant = CultureInfo.InvariantCulture;
             if (targetType == typeof(Guid))

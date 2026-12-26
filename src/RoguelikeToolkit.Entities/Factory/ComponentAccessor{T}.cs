@@ -25,8 +25,8 @@ namespace RoguelikeToolkit.Entities.Factory
         public override void Remove(in Entity entity) => entity.Remove<T>();
 
         /// <inheritdoc />
-        public override void Set(in Entity entity, object componentInstance) =>
-            entity.Set((T)componentInstance);
+        public override void Set(in Entity entity, object? componentInstance) =>
+            entity.Set((T)componentInstance!);
 
         /// <inheritdoc />
         public override bool TryLinkToWorld(World world, in Entity entity)
@@ -41,7 +41,21 @@ namespace RoguelikeToolkit.Entities.Factory
         }
 
         /// <inheritdoc />
-        public override void SetOnWorld(World world, object componentInstance) =>
-            world.Set((T)componentInstance);
+        public override void SetOnWorld(World world, object? componentInstance) =>
+            world.Set((T)componentInstance!);
+
+        /// <inheritdoc />
+        public override bool TryGetFromWorld(World world, out object? component)
+        {
+            var isPresent = world.Has<T>();
+            component = isPresent ? world.Get<T>() : null;
+            return isPresent;
+        }
+
+        /// <inheritdoc />
+        public override void RemoveFromWorld(World world) => world.Remove<T>();
+
+        /// <inheritdoc />
+        public override void Disable(in Entity entity) => entity.Disable<T>();
     }
 }
