@@ -77,7 +77,6 @@ namespace RoguelikeToolkit.Entities.Factory
 
             var resolved = GetEffectiveTemplate(
                 flatTemplate,
-                new HashSet<string>(StringComparer.InvariantCultureIgnoreCase),
                 new HashSet<EntityTemplate>(ReferenceEqualityComparer<EntityTemplate>.Instance));
 
             // The resolved template is shared (flyweight): callers must treat it as read-only
@@ -123,21 +122,13 @@ namespace RoguelikeToolkit.Entities.Factory
                 $"(check template with name = '{flatTemplate.Name}')");
         }
 
-        private EntityTemplate GetEffectiveTemplate(EntityTemplate flatTemplate, HashSet<string> nameChain, HashSet<EntityTemplate> referenceChain)
+        private EntityTemplate GetEffectiveTemplate(EntityTemplate flatTemplate, HashSet<EntityTemplate> chain)
         {
-            var tracksByName = flatTemplate.Name != null;
-            if (tracksByName)
-            {
-                if (!nameChain.Add(flatTemplate.Name!))
-                {
-                    throw new InvalidOperationException(
-                        $"Cyclic template inheritance detected (template = '{flatTemplate.Name}'). Check the 'Inherits' chain for a loop.");
-                }
-            }
-            else if (!referenceChain.Add(flatTemplate))
+            // Tracked by reference: an embedded template may carry the name of the template it inherits.
+            if (!chain.Add(flatTemplate))
             {
                 throw new InvalidOperationException(
-                    "Cyclic template inheritance detected (unnamed template). Check the 'Inherits' chain for a loop.");
+                    $"Cyclic template inheritance detected (template = '{flatTemplate.Name ?? "<unnamed>"}'). Check the 'Inherits' chain for a loop.");
             }
 
             try
@@ -150,7 +141,7 @@ namespace RoguelikeToolkit.Entities.Factory
                 {
                     if (_tryGetByName(inheritedTemplateName, out var inheritedTemplate))
                     {
-                        var embeddedEffectiveTemplate = GetEffectiveTemplate(inheritedTemplate, nameChain, referenceChain);
+                        var embeddedEffectiveTemplate = GetEffectiveTemplate(inheritedTemplate, chain);
                         MergeInheritedTemplates(embeddedEffectiveTemplate, templateCopy);
                     }
                     else
@@ -163,14 +154,7 @@ namespace RoguelikeToolkit.Entities.Factory
             }
             finally
             {
-                if (tracksByName)
-                {
-                    nameChain.Remove(flatTemplate.Name!);
-                }
-                else
-                {
-                    referenceChain.Remove(flatTemplate);
-                }
+                chain.Remove(flatTemplate);
             }
         }
     }

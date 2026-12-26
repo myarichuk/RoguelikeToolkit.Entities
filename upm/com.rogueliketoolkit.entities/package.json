@@ -25,6 +25,6 @@
   ],
   "dependencies": {
     "org.nuget.defaultecs": "0.17.2",
-    "org.nuget.yamldotnet": "18.1.0"
+    "org.nuget.yamldotnet": "18.1.2"
   }
 }

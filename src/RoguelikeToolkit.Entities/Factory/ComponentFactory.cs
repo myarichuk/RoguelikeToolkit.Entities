@@ -13,6 +13,8 @@ namespace RoguelikeToolkit.Entities.Factory;
 /// </summary>
 internal class ComponentFactory
 {
+    private const int MaxListDepth = 64;
+
     // IValueComponent{T} payload types are per-type constants; calling GetInterfaces() per instance was pure overhead.
     private static readonly ConcurrentDictionary<Type, Type> ValueComponentPayloadCache = new();
 
@@ -168,6 +170,48 @@ internal class ComponentFactory
         ?? throw new InvalidOperationException(
             $"Component '{componentType.FullName}' received a non-string property key ('{key ?? "<null>"}') while resolving member '{memberName}'. Check whether the template schema is correct.");
 
+    private static List<object> CopyList(List<object> source, int depth)
+    {
+        ThrowIfTooDeep(depth);
+        var copy = new List<object>(source.Count);
+        foreach (var item in source)
+        {
+            copy.Add(CopyContainer(item, depth + 1));
+        }
+
+        return copy;
+    }
+
+    private static object CopyContainer(object value, int depth)
+    {
+        switch (value)
+        {
+            case List<object> list:
+                return CopyList(list, depth);
+            case Dictionary<object, object> map:
+                ThrowIfTooDeep(depth);
+                var copy = new Dictionary<object, object>(map.Count);
+                foreach (var kvp in map)
+                {
+                    copy.Add(kvp.Key, CopyContainer(kvp.Value, depth + 1));
+                }
+
+                return copy;
+            default:
+                return value;
+        }
+    }
+
+    // YAML anchors can make a list contain itself; fail instead of overflowing the stack
+    private static void ThrowIfTooDeep(int depth)
+    {
+        if (depth > MaxListDepth)
+        {
+            throw new InvalidOperationException(
+                $"A list in the template is nested deeper than {MaxListDepth} levels. Check whether a YAML anchor refers to itself.");
+        }
+    }
+
     private static object ConvertScalar(object srcValue, Type destType) =>
         TemplateValueConverter.Convert(srcValue, destType);
 
@@ -187,6 +231,11 @@ internal class ComponentFactory
                     TryCreateReferenceInstance(destType, valueAsDictionary, out convertResult);
                     break;
                 }
+
+            // the template's own list must never reach a component: every spawned entity would share it
+            case List<object> valueAsList when destType.IsInstanceOfType(valueAsList):
+                convertResult = CopyList(valueAsList, depth: 0);
+                break;
 
             // primitive or string!
             default:

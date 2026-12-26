@@ -145,6 +145,11 @@ namespace RoguelikeToolkit.Entities
 #endif
 
         /// <summary>
+        /// Gets the set behind <see cref="Tags"/>, for sharing it with spawned entities.
+        /// </summary>
+        internal HashSet<string> TagSet => _tags;
+
+        /// <summary>
         /// Gets a value indicating whether this instance is retained by the library
         /// (template repository or effective-template cache) and therefore shared.
         /// Mutating a shared instance warns through <see cref="EntityDiagnostics"/>

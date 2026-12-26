@@ -8,7 +8,7 @@ namespace RoguelikeToolkit.Entities
     /// <remarks>
     /// <para>
     /// Template values convert in this order: already assignable; a parser registered here for the member type
-    /// (string values only); enums (name, case-insensitive, or underlying number); primitives, <see cref="string"/> and
+    /// (it receives the scalar as written in the template); enums (name, case-insensitive, or underlying number); primitives, <see cref="string"/> and
     /// <see cref="decimal"/> (invariant culture, range-checked, fractional values never truncated into integers);
     /// <see cref="Guid"/>, <see cref="TimeSpan"/>, <see cref="DateTime"/>, <see cref="DateTimeOffset"/>,
     /// <see cref="Uri"/> and <see cref="Version"/> from strings. Anything else fails with

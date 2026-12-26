@@ -218,6 +218,8 @@ public class EntityTemplateRepository
     /// The template name is derived from the file name with only the last extension stripped
     /// (e.g. <c>template-only-tags.test.foobar.yaml</c> loads as <c>template-only-tags.test.foobar</c>).
     /// Extension matching is case-insensitive (<c>.yaml</c>, <c>.YAML</c>, <c>.json</c>, ...).
+    /// A file whose top level holds nothing but named blocks is a pack: each block loads as a template of its own under
+    /// the block's name, and the file name is not used. Loading a pack is atomic.
     /// </summary>
     /// <param name="templateFile">A file to load the template from</param>
     /// <exception cref="FileNotFoundException">Template file not found</exception>
@@ -234,15 +236,7 @@ public class EntityTemplateRepository
     {
         ArgumentGuard.ThrowIfNull(templateFile, nameof(templateFile));
 
-        var (templateName, template) = ParseTemplateFile(templateFile, new EntityTemplateLoader());
-
-        if (!_entityRepository.TryAdd(templateName, template))
-        {
-            throw new TemplateAlreadyExistsException(templateName);
-        }
-
-        template.MarkShared();
-        AddToTagIndex(templateName, template);
+        Commit(ParseTemplateFile(templateFile, new EntityTemplateLoader()));
     }
 
     /// <summary>
@@ -333,7 +327,7 @@ public class EntityTemplateRepository
         // dominates per-file cost, and instances are confined to one thread each, so no
         // thread-safety claim on the deserializer itself is needed.
         using var loaders = new ThreadLocal<EntityTemplateLoader>(() => new EntityTemplateLoader(), trackAllValues: false);
-        var parsed = new (string TemplateName, EntityTemplate Template)[files.Count];
+        var parsed = new IReadOnlyList<(string TemplateName, EntityTemplate Template)>[files.Count];
         var errors = new ConcurrentQueue<Exception>();
         Parallel.For(
             0,
@@ -359,37 +353,7 @@ public class EntityTemplateRepository
                 errors);
         }
 
-        // commit phase (sequential and pre-validated, so either all templates are added or none)
-        var batchNames = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
-        foreach (var (templateName, _) in parsed)
-        {
-            if (!batchNames.Add(templateName) || _entityRepository.ContainsKey(templateName))
-            {
-                throw new TemplateAlreadyExistsException(templateName);
-            }
-        }
-
-        var committed = new List<(string TemplateName, EntityTemplate Template)>(parsed.Length);
-        foreach (var (templateName, template) in parsed)
-        {
-            // Re-check under racing loads: another thread may have stored the same name
-            // after validation. On conflict roll back this batch (repository and tag index)
-            // so the load stays atomic instead of silently dropping a template.
-            if (!_entityRepository.TryAdd(templateName, template))
-            {
-                foreach (var (committedName, committedTemplate) in committed)
-                {
-                    _entityRepository.TryRemove(committedName, out _);
-                    RemoveFromTagIndex(committedName, committedTemplate);
-                }
-
-                throw new TemplateAlreadyExistsException(templateName);
-            }
-
-            template.MarkShared();
-            AddToTagIndex(templateName, template);
-            committed.Add((templateName, template));
-        }
+        Commit(parsed.SelectMany(templates => templates).ToList());
     }
 
     /// <summary>
@@ -410,7 +374,7 @@ public class EntityTemplateRepository
         di.EnumerateFiles("*", SearchOption.AllDirectories)
             .Where(file => HasValidExtension(file.Extension));
 
-    private static (string TemplateName, EntityTemplate Template) ParseTemplateFile(FileInfo templateFile, EntityTemplateLoader loader)
+    private static IReadOnlyList<(string TemplateName, EntityTemplate Template)> ParseTemplateFile(FileInfo templateFile, EntityTemplateLoader loader)
     {
         if (!templateFile.Exists)
         {
@@ -426,18 +390,53 @@ public class EntityTemplateRepository
         // The loader must not be shared across threads (YamlDotNet deserializer instances are not
         // documented as thread-safe); folder loads pass one loader per worker thread, single-file
         // loads pass a fresh instance.
-        var template = loader.LoadFrom(templateFile)
-            ?? throw new FailedToParseException(templateFile.FullName, "The template loaded as null, probably due to parsing errors. This is not supposed to happen and is likely a bug.");
-
         var dot = templateFile.Name.LastIndexOf('.');
-        var templateName = dot < 0 ? templateFile.Name : templateFile.Name[..dot];
+        var templates = loader.LoadAllFrom(templateFile, dot < 0 ? templateFile.Name : templateFile.Name[..dot]);
 
-        if (string.IsNullOrWhiteSpace(template.Name))
+        foreach (var (templateName, template) in templates)
         {
-            template.Name = templateName;
+            if (string.IsNullOrWhiteSpace(template.Name))
+            {
+                template.Name = templateName;
+            }
         }
 
-        return (templateName, template);
+        return templates;
+    }
+
+    // Sequential and pre-validated, so either all templates are added or none.
+    private void Commit(IReadOnlyList<(string TemplateName, EntityTemplate Template)> parsed)
+    {
+        var batchNames = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+        foreach (var (templateName, _) in parsed)
+        {
+            if (!batchNames.Add(templateName) || _entityRepository.ContainsKey(templateName))
+            {
+                throw new TemplateAlreadyExistsException(templateName);
+            }
+        }
+
+        var committed = new List<(string TemplateName, EntityTemplate Template)>(parsed.Count);
+        foreach (var (templateName, template) in parsed)
+        {
+            // Re-check under racing loads: another thread may have stored the same name
+            // after validation. On conflict roll back this batch (repository and tag index)
+            // so the load stays atomic instead of silently dropping a template.
+            if (!_entityRepository.TryAdd(templateName, template))
+            {
+                foreach (var (committedName, committedTemplate) in committed)
+                {
+                    _entityRepository.TryRemove(committedName, out _);
+                    RemoveFromTagIndex(committedName, committedTemplate);
+                }
+
+                throw new TemplateAlreadyExistsException(templateName);
+            }
+
+            template.MarkShared();
+            AddToTagIndex(templateName, template);
+            committed.Add((templateName, template));
+        }
     }
 
     private void AddToTagIndex(string templateName, EntityTemplate template)

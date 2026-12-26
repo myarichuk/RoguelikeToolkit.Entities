@@ -100,9 +100,10 @@ Wolf:
 
 OrcRider:
   Components:
-    Mount:
-      Type: "Wolf"
-  # Embeds the 'Wolf' template
+    Health:
+      Max: 20
+      Current: 20
+  # An empty block embeds the template of that name
   Wolf: {}
 ```
 

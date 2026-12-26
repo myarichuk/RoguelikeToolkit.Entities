@@ -1,4 +1,5 @@
 using DefaultEcs;
+using RoguelikeToolkit.Entities.Components;
 using RoguelikeToolkit.Entities.Exceptions;
 using RoguelikeToolkit.Entities.Extensions;
 using RoguelikeToolkit.Entities.Repository;
@@ -121,8 +122,18 @@ public class EntityFactory
             // ReSharper disable once ExceptionNotDocumented (we make sure in code that TryGet template doesn't throw)
             var effectiveRootTemplate = _inheritanceResolver.GetEffectiveTemplate(rootTemplate);
 
-            CreateEntity(effectiveRootTemplate, out var rootEntity);
-            entity = CreateChildEntities(effectiveRootTemplate, rootEntity, creationChain);
+            entity = _world.CreateEntity();
+            try
+            {
+                SetComponents(effectiveRootTemplate, entity);
+                entity = CreateChildEntities(effectiveRootTemplate, entity, creationChain);
+            }
+            catch
+            {
+                // takes the children created so far with it
+                entity.Dispose();
+                throw;
+            }
 
             return true;
         }
@@ -150,9 +161,12 @@ public class EntityFactory
         return rootEntity;
     }
 
-    private void CreateEntity(EntityTemplate template, out Entity entity)
+    private void SetComponents(EntityTemplate template, Entity entity)
     {
-        entity = _world.CreateEntity();
+        if (template.TagSet.Count > 0)
+        {
+            entity.Set(new TagsComponent { Value = new TagSet(template.TagSet) });
+        }
 
         foreach (var componentRawData in template.Components)
         {
