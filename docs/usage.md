@@ -43,16 +43,62 @@ on return and iterators are single-threaded; spawning itself rents nothing per s
 
 ## Save/load
 
-There is no built-in save format. The recommended pattern: persist the template name plus dynamic
-component state, then load by re-spawning and re-applying state:
+`EntityPersistence.Save(Stream)` writes all entities and global components, `Load(Stream)` replaces them with the saved
+ones. Streams can be forward-only, so with RoguelikeToolkit.DataStore the save joins the turn's transaction:
+`blobs.Write("entities", saves.Save)`.
+
+- `Load` checks the whole save first. A damaged, newer or unsuitable save throws `InvalidDataException` and the world
+  keeps its entities.
+- Loaded entities are new. Look up entities the game holds outside of components again (the player, for example, by
+  tag). DefaultEcs subscriptions fire for the removed and the added entities.
+- The same state gives the same bytes, and a changed number changes only its own bytes. A spawn, a death or a changed
+  text moves the bytes after it.
+
+### What a component may contain
+
+All fields are saved, private ones and those behind auto-properties included. Mark the rest `[field: NonSerialized]`.
+
+| Value | Saved as |
+| --- | --- |
+| numbers, `bool`, `char`, `string`, `decimal`, nullables | the value |
+| enums | the name, so members may be reordered but not renamed |
+| `Dice`, scripts (after `EntityScripting.Register()`), types with `TemplateValueParsers.Register(parse, format)` | text |
+| `Guid`, `TimeSpan`, `DateTime`, `DateTimeOffset`, `Uri`, `Version` | text |
+| `T[]`, `List<T>`, `HashSet<T>`, `Dictionary<K, V>`, or an interface holding one | the items; comparers: default, ordinal, ordinal ignoring case |
+| `Entity` | a reference to the loaded entity; `default` if it was disposed |
+| your classes and structs, `Vector2`, tuples | field by field; objects used twice stay one object, cycles work |
+| a derived type in a base, interface or `object` member | needs `AllowType<T>("name")` |
+
+Everything else (delegates, multi-dimensional arrays, engine nodes, other collections, chains deeper than 128 objects)
+makes `Save` throw `NotSupportedException` naming the component and member, before anything reaches the stream.
+Values shared between entities with `SetSameAs` become separate copies when they are structs.
+
+### Old saves
+
+Components and members are found by name. A new member keeps the value
+the parameterless constructor gives it (zero or null without one), a removed one is dropped with
+a warning through `EntityDiagnostics`, and an `int` that became a `long` just works. The rest is up to the game:
 
 ```csharp
-// save
-Save(enemyTemplateName, entity.Get<Health>().Value, entity.Get<Position>());
-// load
-factory.TryCreate(savedTemplateName, out var entity);
-entity.Set(new Health { Value = savedHp });
+var saves = new EntityPersistence(world);
+if (savedGameVersion < 3) // the version the game keeps for the whole save
+{
+    saves.Rename<Health>("HitPoints")  // was called HitPoints
+        .Ignore("Stench")              // no longer exists
+        .Upgrade<OldSpeed, Speed>("Speed", old => new Speed { TilesPerTurn = old.Value / 10f });
+}
+
+saves.Load(stream);
+
+public struct OldSpeed { public int Value { get; set; } } // the old members, without [Component]
 ```
+
+`EntityPersistence.FormatVersion` is the version of the storage format itself. Every release reads all older ones.
+
+### Unity and AOT
+
+Saving uses reflection only. On top of `AotComponentRegistry.Register<T>()` per component, keep the fields and
+constructors of nested types from being stripped (`link.xml` or `[Preserve]`).
 
 ## Modding / hot-reload
 

@@ -264,16 +264,24 @@ EntityDiagnostics.WarningHandler = message => Console.WriteLine($"[template] {me
 
 ### Save / Load
 
-Persist the template name plus dynamic state, then re-spawn and re-apply:
+`EntityPersistence` saves every entity of a world to a stream: component values, tags, parents, references between
+entities, disabled state and global components. Loading replaces the world's entities and needs no templates.
 
 ```csharp
-// save
-Save("Goblin", entity.Get<Health>().Current, entity.Get<Position>());
+using RoguelikeToolkit.Entities.Persistence;
 
-// load
-factory.TryCreate(savedTemplateName, out var entity);
-entity.Set(new Health { Current = savedHp, Max = savedMax });
+var saves = new EntityPersistence(world).Ignore<Sprite>(); // leave out what the game can rebuild
+
+using (var file = File.Create("entities.sav"))
+    saves.Save(file);
+
+using (var file = File.OpenRead("entities.sav"))
+    saves.Load(file); // throws InvalidDataException and keeps the world's entities if the save is unusable
 ```
+
+Entities keep the values they were saved with, so editing a template never changes creatures in an existing save.
+Components need `[Component]` or `IValueComponent<T>`. See [docs/usage.md](docs/usage.md#saveload) for what a component
+may contain, and for renamed components and upgrades of old saves.
 
 ### Modding / Hot-Reload
 

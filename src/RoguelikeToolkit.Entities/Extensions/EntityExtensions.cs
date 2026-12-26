@@ -182,6 +182,22 @@ namespace RoguelikeToolkit.Entities.Extensions
             }
         }
 
+        /// <summary>
+        /// Returns the direct parents of an entity, in the order they were set.
+        /// </summary>
+        /// <param name="child">entity to look at</param>
+        /// <returns>the parents</returns>
+        internal static IReadOnlyList<Entity> GetParents(this Entity child) =>
+            child.TryGet<Parents>(out var parents) ? parents.Value : Array.Empty<Entity>();
+
+        /// <summary>
+        /// Checks whether a component type belongs to the parent-child bookkeeping of this class.
+        /// </summary>
+        /// <param name="componentType">component type</param>
+        /// <returns>true for the links between parents and children</returns>
+        internal static bool IsHierarchyComponent(Type componentType) =>
+            componentType == typeof(Children) || componentType == typeof(Parents);
+
         private static void TrackDisposals(World world)
         {
             lock (WorldsLock)

@@ -17,6 +17,9 @@ namespace RoguelikeToolkit.Entities.Factory
         private static readonly Lazy<IReadOnlyDictionary<string, Type>> SharedTypeRegistry =
             new(BuildTypeRegistry, LazyThreadSafetyMode.ExecutionAndPublication);
 
+        private static readonly Lazy<IReadOnlyDictionary<Type, string>> SharedNames =
+            new(() => SharedTypeRegistry.Value.ToDictionary(pair => pair.Value, pair => pair.Key), LazyThreadSafetyMode.ExecutionAndPublication);
+
         private readonly IReadOnlyDictionary<string, Type> _typeRegistry = SharedTypeRegistry.Value;
 
         /// <summary>
@@ -35,6 +38,22 @@ namespace RoguelikeToolkit.Entities.Factory
         /// <returns>true if the type found in the registry, false otherwise</returns>
         public bool TryGetComponentType(string typeName, out Type? type) =>
             _typeRegistry.TryGetValue(typeName, out type);
+
+        /// <summary>
+        /// Try to fetch the name a component type is registered under
+        /// </summary>
+        /// <param name="type">component type</param>
+        /// <param name="typeName">name of the component as used in templates</param>
+        /// <returns>true if the type is a registered component, false otherwise</returns>
+        public bool TryGetComponentName(Type type, out string typeName) =>
+            SharedNames.Value.TryGetValue(type, out typeName!);
+
+        /// <summary>
+        /// Returns all global component types, sorted by component name
+        /// </summary>
+        /// <returns>names and types of the global components</returns>
+        public IEnumerable<KeyValuePair<string, Type>> GetGlobalComponentTypes() =>
+            _typeRegistry.Where(pair => pair.Value.IsGlobalComponentType()).OrderBy(pair => pair.Key, StringComparer.Ordinal);
 
         private static Dictionary<string, Type> BuildTypeRegistry()
         {

@@ -24,12 +24,17 @@ namespace RoguelikeToolkit.Entities
     public static class TemplateValueParsers
     {
         private static readonly ConcurrentDictionary<Type, Func<string, object>> Parsers = new();
+        private static readonly ConcurrentDictionary<Type, Func<object, string>> Formats = new();
         private static readonly ConcurrentDictionary<string, Dice> DiceCache = new(StringComparer.Ordinal);
 
         private static readonly Func<string, object> SharedDiceParser =
             static source => DiceCache.GetOrAdd(source, static s => Dice.Parse(s));
 
-        static TemplateValueParsers() => Parsers[typeof(Dice)] = SharedDiceParser;
+        static TemplateValueParsers()
+        {
+            Parsers[typeof(Dice)] = SharedDiceParser;
+            Formats[typeof(Dice)] = static dice => ((Dice)dice).Expression;
+        }
 
         /// <summary>
         /// Registers (or replaces) the parser for template strings assigned to members of type <typeparamref name="T"/>
@@ -50,11 +55,36 @@ namespace RoguelikeToolkit.Entities
         }
 
         /// <summary>
+        /// Registers (or replaces) the parser together with its reverse, so that <see cref="Persistence.EntityPersistence"/>
+        /// saves values of type <typeparamref name="T"/> as text and loads them through the parser. Meant for immutable
+        /// values: loading may share one instance where the saved world had several equal ones.
+        /// </summary>
+        /// <typeparam name="T">member type the parser produces</typeparam>
+        /// <param name="parse">parser; throw (typically <see cref="FormatException"/>) on invalid input, never return null</param>
+        /// <param name="format">returns text from which <paramref name="parse"/> makes an equal value; must never return null</param>
+        /// <exception cref="ArgumentNullException"><paramref name="parse"/> or <paramref name="format"/> is null</exception>
+        public static void Register<T>(Func<string, T> parse, Func<T, string> format)
+            where T : notnull
+        {
+            if (format == null)
+            {
+                throw new ArgumentNullException(nameof(format));
+            }
+
+            Register(parse);
+            Formats[typeof(T)] = value => format((T)value);
+        }
+
+        /// <summary>
         /// Removes the parser for <typeparamref name="T"/>, if any.
         /// </summary>
         /// <typeparam name="T">member type</typeparam>
         /// <returns>true if a parser was removed</returns>
-        public static bool Unregister<T>() => Parsers.TryRemove(typeof(T), out _);
+        public static bool Unregister<T>()
+        {
+            Formats.TryRemove(typeof(T), out _);
+            return Parsers.TryRemove(typeof(T), out _);
+        }
 
         /// <summary>
         /// Checks whether a parser is registered for <paramref name="type"/>.
@@ -79,5 +109,13 @@ namespace RoguelikeToolkit.Entities
         /// <param name="parse">the parser</param>
         /// <returns>true if found</returns>
         internal static bool TryGet(Type type, out Func<string, object> parse) => Parsers.TryGetValue(type, out parse!);
+
+        /// <summary>
+        /// Looks up the text format for <paramref name="type"/>.
+        /// </summary>
+        /// <param name="type">exact type of a value</param>
+        /// <param name="format">returns text the parser of the type understands</param>
+        /// <returns>true if found</returns>
+        internal static bool TryGetFormat(Type type, out Func<object, string> format) => Formats.TryGetValue(type, out format!);
     }
 }
