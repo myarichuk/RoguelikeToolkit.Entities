@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Security;
 using RoguelikeToolkit.Entities.Exceptions;
 using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.NodeDeserializers;
 
 namespace RoguelikeToolkit.Entities.Repository;
 
@@ -16,6 +17,7 @@ internal class EntityTemplateLoader
         .IgnoreUnmatchedProperties()
         .IgnoreFields()
         .WithAttemptingUnquotedStringTypeDeserialization()
+        .WithNodeDeserializer(inner => new ScalarSourceText.RecordingDeserializer(inner), where => where.InsteadOf<ScalarNodeDeserializer>())
         .Build();
 
     /// <summary>
@@ -28,35 +30,23 @@ internal class EntityTemplateLoader
     /// <exception cref="InvalidOperationException">Failed to open template file (environmental reason - path too long, security, etc)</exception>
     /// <exception cref="IOException">Failed to open template file</exception>
     /// <exception cref="FailedToParseException">The template is empty or failed to parse.</exception>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public EntityTemplate? LoadFrom(FileInfo file)
-    {
-        try
-        {
-            var referenceChain = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                Path.GetFullPath(file.FullName),
-            };
+    public EntityTemplate? LoadFrom(FileInfo file) =>
+        Open(file, referenceChain => LoadFrom(file, referenceChain));
 
-            return LoadFrom(file, referenceChain);
-        }
-        catch (DirectoryNotFoundException e)
-        {
-            throw new FileNotFoundException($"Failed to find template file at specified path ({file.FullName})", e);
-        }
-        catch (FileNotFoundException e)
-        {
-            throw new FileNotFoundException($"Failed to find template file at specified path ({file.FullName})", e);
-        }
-        catch (IOException e)
-        {
-            throw new IOException($"Failed to open template file. Under normal conditions this is not supposed to happen and should be reported. Reason: {e.Message}", e);
-        }
-        catch (Exception e) when (e is PathTooLongException or UnauthorizedAccessException or NotSupportedException or SecurityException)
-        {
-            throw new InvalidOperationException($"Failed to open template file. Under normal conditions this is not supposed to happen and should be reported. Reason: {e.Message}", e);
-        }
-    }
+    /// <summary>
+    /// Load every template a file defines. A file whose top level holds nothing but named blocks is a pack and yields one
+    /// template per block; any template property at the top level (<c>Components</c>, <c>Tags</c>, <c>$ref</c>, ...) makes the
+    /// whole file a single template.
+    /// </summary>
+    /// <param name="file">template file to load</param>
+    /// <param name="fileTemplateName">name for the template when the file holds a single one</param>
+    /// <returns>names and templates, in file order</returns>
+    /// <exception cref="FileNotFoundException">Failed to find template file at specified path.</exception>
+    /// <exception cref="InvalidOperationException">Failed to open template file (environmental reason - path too long, security, etc)</exception>
+    /// <exception cref="IOException">Failed to open template file</exception>
+    /// <exception cref="FailedToParseException">The file is empty or failed to parse.</exception>
+    public IReadOnlyList<(string TemplateName, EntityTemplate Template)> LoadAllFrom(FileInfo file, string fileTemplateName) =>
+        Open(file, referenceChain => LoadAllFrom(file, fileTemplateName, referenceChain));
 
     /// <summary>
     /// Load template from file
@@ -98,11 +88,64 @@ internal class EntityTemplateLoader
     public EntityTemplate? LoadFrom(StreamReader sr) =>
         LoadFrom(sr, baseDirectory: null, referenceChain: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
+    private static T Open<T>(FileInfo file, Func<HashSet<string>, T> load)
+    {
+        try
+        {
+            return load(new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Path.GetFullPath(file.FullName),
+            });
+        }
+        catch (DirectoryNotFoundException e)
+        {
+            throw new FileNotFoundException($"Failed to find template file at specified path ({file.FullName})", e);
+        }
+        catch (FileNotFoundException e)
+        {
+            throw new FileNotFoundException($"Failed to find template file at specified path ({file.FullName})", e);
+        }
+        catch (IOException e)
+        {
+            throw new IOException($"Failed to open template file. Under normal conditions this is not supposed to happen and should be reported. Reason: {e.Message}", e);
+        }
+        catch (Exception e) when (e is PathTooLongException or UnauthorizedAccessException or NotSupportedException or SecurityException)
+        {
+            throw new InvalidOperationException($"Failed to open template file. Under normal conditions this is not supposed to happen and should be reported. Reason: {e.Message}", e);
+        }
+    }
+
+    private static bool IsPack(Dictionary<string, object> rawFile) =>
+        rawFile.All(kvp =>
+            kvp.Value is Dictionary<object, object> &&
+            !EntityTemplate.PropertyNames.Contains(kvp.Key) &&
+            !IsRefMetaProperty(kvp.Key) &&
+            !IsMergeRefMetaProperty(kvp.Key));
+
     private static bool TryHandlePropertyValue(EntityTemplate template, string propertyName, object? propertyValue, out string? failureReason)
     {
         failureReason = null;
         switch (propertyName)
         {
+            case nameof(EntityTemplate.Name):
+            case nameof(EntityTemplate.Description):
+                if (propertyValue is not (null or string or ValueType))
+                {
+                    failureReason = $"Property '{propertyName}' must be text.";
+                    return false;
+                }
+
+                var text = propertyValue == null ? null : ScalarSourceText.Get(propertyValue);
+                if (propertyName == nameof(EntityTemplate.Name))
+                {
+                    template.Name = text;
+                }
+                else
+                {
+                    template.Description = text;
+                }
+
+                break;
             case nameof(EntityTemplate.Tags):
                 if (propertyValue is not List<object> tagsObjects)
                 {
@@ -182,10 +225,10 @@ internal class EntityTemplateLoader
         Convert.ToString(key, CultureInfo.InvariantCulture) ?? string.Empty;
 
     private static bool IsRefMetaProperty(string key) =>
-        key.Equals("$ref", StringComparison.InvariantCultureIgnoreCase);
+        key.Equals("$ref", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsMergeRefMetaProperty(string key) =>
-        key.Equals("$merge-ref", StringComparison.InvariantCultureIgnoreCase);
+        key.Equals("$merge-ref", StringComparison.OrdinalIgnoreCase);
 
     private static string ResolveReferencePath(string referencedPath, string? baseDirectory)
     {
@@ -210,7 +253,35 @@ internal class EntityTemplateLoader
         return LoadFrom(sr, file.DirectoryName, referenceChain);
     }
 
-    private EntityTemplate? LoadFrom(StreamReader sr, string? baseDirectory, HashSet<string> referenceChain)
+    private EntityTemplate? LoadFrom(StreamReader sr, string? baseDirectory, HashSet<string> referenceChain) =>
+        LoadFrom(Deserialize(sr), baseDirectory, referenceChain);
+
+    private IReadOnlyList<(string TemplateName, EntityTemplate Template)> LoadAllFrom(FileInfo file, string fileTemplateName, HashSet<string> referenceChain)
+    {
+        using var fs = file.OpenRead();
+        using var sr = new StreamReader(fs);
+
+        var rawFile = Deserialize(sr);
+        if (!IsPack(rawFile))
+        {
+            return new[] { (fileTemplateName, LoadFrom(rawFile, file.DirectoryName, referenceChain)) };
+        }
+
+        var templates = new List<(string TemplateName, EntityTemplate Template)>(rawFile.Count);
+        foreach (var kvp in rawFile)
+        {
+            if (!TryLoadBlock(kvp.Key, (Dictionary<object, object>)kvp.Value, file.DirectoryName, referenceChain, out var template, out var failureReason))
+            {
+                throw new FailedToParseException($"Template '{kvp.Key}': {failureReason}");
+            }
+
+            templates.Add((kvp.Key, template));
+        }
+
+        return templates;
+    }
+
+    private Dictionary<string, object> Deserialize(StreamReader sr)
     {
         var rawTemplate = _deserializer.Deserialize<Dictionary<string, object>>(sr);
 
@@ -219,6 +290,11 @@ internal class EntityTemplateLoader
             throw new FailedToParseException("The template is empty. Empty templates are not allowed, check whether the template file has valid content.");
         }
 
+        return rawTemplate;
+    }
+
+    private EntityTemplate LoadFrom(Dictionary<string, object> rawTemplate, string? baseDirectory, HashSet<string> referenceChain)
+    {
         return TryLoadFrom(rawTemplate, baseDirectory, referenceChain, out var template, out var failureReason)
             ? template
             : throw new FailedToParseException(failureReason ?? "unhandled error");
@@ -328,7 +404,30 @@ internal class EntityTemplateLoader
     // ReSharper disable once TooManyArguments
     private bool TryHandleEmbeddedTemplate(EntityTemplate template, string embeddedTemplateName, Dictionary<object, object> rawTemplateData, string? baseDirectory, HashSet<string> referenceChain, out string? failureReason)
     {
-        failureReason = null;
+        if (!TryLoadBlock(embeddedTemplateName, rawTemplateData, baseDirectory, referenceChain, out var embeddedTemplate, out failureReason))
+        {
+            return false;
+        }
+
+        if (rawTemplateData.Count == 0)
+        {
+            // "Wolf: {}" has nothing to say about the child except its name: embed the repository template called Wolf
+            embeddedTemplate.AddInherit(embeddedTemplateName);
+        }
+
+        if (!template.AddEmbeddedTemplate(embeddedTemplate))
+        {
+            failureReason = $"Duplicate embedded template name '{embeddedTemplateName}'. Embedded template names must be unique within a template.";
+            return false;
+        }
+
+        return true;
+    }
+
+    // Loads a named block (a template of a pack, or an embedded one). The key is the name; a Name inside is overridden.
+    // ReSharper disable once TooManyArguments
+    private bool TryLoadBlock(string name, Dictionary<object, object> rawTemplateData, string? baseDirectory, HashSet<string> referenceChain, out EntityTemplate template, out string? failureReason)
+    {
         Dictionary<string, object> convertedTemplateData;
         try
         {
@@ -337,24 +436,17 @@ internal class EntityTemplateLoader
         }
         catch (ArgumentException e)
         {
-            failureReason = $"Duplicate embedded property names after key conversion in embedded template '{embeddedTemplateName}'. Reason: {e.Message}";
+            template = null!;
+            failureReason = $"Duplicate property names after key conversion in template '{name}'. Reason: {e.Message}";
             return false;
         }
 
-        if (!TryLoadFrom(
-                convertedTemplateData, baseDirectory, referenceChain, out var embeddedTemplate, out var loadFailureReason))
+        if (!TryLoadFrom(convertedTemplateData, baseDirectory, referenceChain, out template, out failureReason))
         {
-            failureReason = loadFailureReason;
             return false;
         }
 
-        embeddedTemplate.Name = embeddedTemplateName;
-        if (!template.AddEmbeddedTemplate(embeddedTemplate))
-        {
-            failureReason = $"Duplicate embedded template name '{embeddedTemplateName}'. Embedded template names must be unique within a template.";
-            return false;
-        }
-
+        template.Name = name;
         return true;
     }
 }

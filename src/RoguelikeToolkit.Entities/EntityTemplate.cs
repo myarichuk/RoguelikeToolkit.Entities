@@ -19,16 +19,16 @@ namespace RoguelikeToolkit.Entities
                 typeof(EntityTemplate).GetProperties(BindingFlags.Instance | BindingFlags.Public)
                                                .Select(p => p.Name)
                                                .Where(propertyName => propertyName != nameof(EmbeddedTemplates)),
-                StringComparer.InvariantCultureIgnoreCase);
+                StringComparer.OrdinalIgnoreCase);
 
         private string? _name;
 
         private string? _description;
 
-        private readonly Dictionary<string, object> _components = new(StringComparer.InvariantCultureIgnoreCase);
+        private readonly Dictionary<string, object> _components = new(StringComparer.OrdinalIgnoreCase);
 
-        private HashSet<string> _inherits = new(StringComparer.InvariantCultureIgnoreCase);
-        private readonly HashSet<string> _tags = new(StringComparer.InvariantCultureIgnoreCase);
+        private HashSet<string> _inherits = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _tags = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly HashSet<EntityTemplate> _embeddedTemplates = new(EqualityComparer);
 
@@ -66,9 +66,9 @@ namespace RoguelikeToolkit.Entities
             // otherwise resolved (effective) templates silently lose their name and description
             Name = other.Name;
             Description = other.Description;
-            _components = new Dictionary<string, object>(other.Components, StringComparer.InvariantCultureIgnoreCase);
-            _inherits = new HashSet<string>(other.Inherits, StringComparer.InvariantCultureIgnoreCase);
-            _tags = new HashSet<string>(other.Tags, StringComparer.InvariantCultureIgnoreCase);
+            _components = new Dictionary<string, object>(other.Components, StringComparer.OrdinalIgnoreCase);
+            _inherits = new HashSet<string>(other.Inherits, StringComparer.OrdinalIgnoreCase);
+            _tags = new HashSet<string>(other.Tags, StringComparer.OrdinalIgnoreCase);
             _embeddedTemplates = new HashSet<EntityTemplate>(other.EmbeddedTemplates, EqualityComparer);
         }
 
@@ -121,7 +121,7 @@ namespace RoguelikeToolkit.Entities
             set
             {
                 NotifySharedMutation();
-                _inherits = new(value, StringComparer.InvariantCultureIgnoreCase);
+                _inherits = new(value, StringComparer.OrdinalIgnoreCase);
             }
         }
 
@@ -143,6 +143,11 @@ namespace RoguelikeToolkit.Entities
 #else
         public ISet<EntityTemplate> EmbeddedTemplates => _embeddedTemplates;
 #endif
+
+        /// <summary>
+        /// Gets the set behind <see cref="Tags"/>, for sharing it with spawned entities.
+        /// </summary>
+        internal HashSet<string> TagSet => _tags;
 
         /// <summary>
         /// Gets a value indicating whether this instance is retained by the library
@@ -326,11 +331,11 @@ namespace RoguelikeToolkit.Entities
                     return false;
                 }
 
-                return x.GetType() == y.GetType() && string.Equals(x.Name, y.Name, StringComparison.InvariantCultureIgnoreCase);
+                return x.GetType() == y.GetType() && string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
             }
 
             public int GetHashCode(EntityTemplate obj) =>
-                obj.Name != null ? StringComparer.InvariantCultureIgnoreCase.GetHashCode(obj.Name) : 0;
+                obj.Name != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Name) : 0;
         }
     }
 }

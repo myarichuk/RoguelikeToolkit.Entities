@@ -8,7 +8,7 @@ namespace RoguelikeToolkit.Entities
     /// <remarks>
     /// <para>
     /// Template values convert in this order: already assignable; a parser registered here for the member type
-    /// (string values only); enums (name, case-insensitive, or underlying number); primitives, <see cref="string"/> and
+    /// (it receives the scalar as written in the template); enums (name, case-insensitive, or underlying number); primitives, <see cref="string"/> and
     /// <see cref="decimal"/> (invariant culture, range-checked, fractional values never truncated into integers);
     /// <see cref="Guid"/>, <see cref="TimeSpan"/>, <see cref="DateTime"/>, <see cref="DateTimeOffset"/>,
     /// <see cref="Uri"/> and <see cref="Version"/> from strings. Anything else fails with
@@ -17,7 +17,8 @@ namespace RoguelikeToolkit.Entities
     /// <para>
     /// <see cref="Dice"/> is registered out of the box. Scripting packages register their script types through
     /// <see cref="Register{T}(Func{string, T})"/> as well. A parser runs on every spawn that sets the member: cache
-    /// inside it when the parsed value is immutable and parsing is not trivial (the built-in dice parser does).
+    /// inside it when the parsed value is immutable and parsing is not trivial. Register parsers before the first spawn:
+    /// templates are compiled on first use, and members converted without a parser by then are not converted again.
     /// </para>
     /// </remarks>
     public static class TemplateValueParsers
@@ -25,8 +26,10 @@ namespace RoguelikeToolkit.Entities
         private static readonly ConcurrentDictionary<Type, Func<string, object>> Parsers = new();
         private static readonly ConcurrentDictionary<string, Dice> DiceCache = new(StringComparer.Ordinal);
 
-        static TemplateValueParsers() =>
-            Register(static source => DiceCache.GetOrAdd(source, static s => Dice.Parse(s)));
+        private static readonly Func<string, object> SharedDiceParser =
+            static source => DiceCache.GetOrAdd(source, static s => Dice.Parse(s));
+
+        static TemplateValueParsers() => Parsers[typeof(Dice)] = SharedDiceParser;
 
         /// <summary>
         /// Registers (or replaces) the parser for template strings assigned to members of type <typeparamref name="T"/>
@@ -59,6 +62,15 @@ namespace RoguelikeToolkit.Entities
         /// <param name="type">member type</param>
         /// <returns>true if template strings can be parsed into <paramref name="type"/></returns>
         public static bool IsRegistered(Type type) => type != null && Parsers.ContainsKey(type);
+
+        /// <summary>
+        /// Checks whether strings for <paramref name="type"/> have to be parsed again for every spawned entity. True for
+        /// every registered parser except the built-in dice one, whose result is known to be immutable.
+        /// </summary>
+        /// <param name="type">member type (already unwrapped from <c>Nullable&lt;T&gt;</c>)</param>
+        /// <returns>true if the parser has to run per spawn</returns>
+        internal static bool RunsPerSpawn(Type type) =>
+            TryGet(type, out var parse) && !ReferenceEquals(parse, SharedDiceParser);
 
         /// <summary>
         /// Looks up the parser for <paramref name="type"/>.

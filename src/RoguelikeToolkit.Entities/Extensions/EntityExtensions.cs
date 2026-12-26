@@ -123,22 +123,16 @@ namespace RoguelikeToolkit.Entities.Extensions
         /// <param name="child">Future child</param>
         /// <exception cref="InvalidOperationException"><see cref="Entity" /> was not created from a <see cref="World" />.</exception>
         /// <exception cref="Exception"><see cref="Entity" /> was not created from a <see cref="World" /> instance in use. This is not supposed to happen and is likely an issue. </exception>
+        /// <exception cref="ArgumentException"><paramref name="child"/> is already disposed.</exception>
         public static void SetAsParentOf(this ref Entity parent, in Entity child)
         {
-            lock (WorldsLock)
+            if (!child.IsAlive)
             {
-                if (Worlds.Add(parent.World))
-                {
-                    parent.World.SubscribeEntityDisposed(OnEntityDisposed);
-                    parent.World.SubscribeWorldDisposed(w =>
-                    {
-                        lock (WorldsLock)
-                        {
-                            Worlds.Remove(w);
-                        }
-                    });
-                }
+                throw new ArgumentException("A disposed entity cannot become a child.", nameof(child));
             }
+
+            TrackDisposals(parent.World);
+            TrackDisposals(child.World);
 
             HashSet<Entity> children;
             if (!parent.Has<Children>())
@@ -151,7 +145,11 @@ namespace RoguelikeToolkit.Entities.Extensions
                 children = parent.Get<Children>().Value;
             }
 
-            children.Add(child);
+            if (children.Add(child))
+            {
+                var parents = child.Has<Parents>() ? child.Get<Parents>().Value : Array.Empty<Entity>();
+                child.Set(new Parents(parents.Append(parent).ToArray()));
+            }
         }
 
         /// <summary>
@@ -167,14 +165,61 @@ namespace RoguelikeToolkit.Entities.Extensions
             {
                 parent.Get<Children>().Value.Remove(child);
             }
+
+            if (!child.IsAlive || !child.Has<Parents>())
+            {
+                return;
+            }
+
+            var remaining = child.Get<Parents>().Value.Where(other => other != parent).ToArray();
+            if (remaining.Length == 0)
+            {
+                child.Remove<Parents>();
+            }
+            else
+            {
+                child.Set(new Parents(remaining));
+            }
+        }
+
+        private static void TrackDisposals(World world)
+        {
+            lock (WorldsLock)
+            {
+                if (!Worlds.Add(world))
+                {
+                    return;
+                }
+
+                world.SubscribeEntityDisposed(OnEntityDisposed);
+                world.SubscribeWorldDisposed(w =>
+                {
+                    lock (WorldsLock)
+                    {
+                        Worlds.Remove(w);
+                    }
+                });
+            }
         }
 
         /// <summary>
-        /// Disposal utility function to ensure children will get disposed when a parent is disposed
+        /// Keeps the hierarchy consistent on disposal: the entity leaves its parents and takes its children with it
         /// </summary>
-        /// <param name="entity">parent entity that is being disposed</param>
+        /// <param name="entity">entity that is being disposed</param>
         private static void OnEntityDisposed(in Entity entity)
         {
+            if (entity.TryGet<Parents>(out var parents))
+            {
+                foreach (var parent in parents.Value)
+                {
+                    // a parent that is itself being disposed has already dropped its Children
+                    if (parent.IsAlive && parent.TryGet<Children>(out var siblings))
+                    {
+                        siblings.Value.Remove(entity);
+                    }
+                }
+            }
+
             if (!entity.TryGet<Children>(out var children))
             {
                 return;
@@ -248,6 +293,16 @@ namespace RoguelikeToolkit.Entities.Extensions
             {
                 Value = value;
             }
+        }
+
+        /// <summary>
+        /// Back link from a child to its parents (almost always one), so that a disposed child can leave them
+        /// </summary>
+        private readonly struct Parents
+        {
+            public readonly Entity[] Value;
+
+            public Parents(Entity[] value) => Value = value;
         }
 
         /// <summary>

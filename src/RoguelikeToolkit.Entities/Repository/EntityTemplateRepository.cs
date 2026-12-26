@@ -17,12 +17,12 @@ public class EntityTemplateRepository
 {
     private static readonly HashSet<string> ValidExtensions = new(StringComparer.OrdinalIgnoreCase) { ".yaml", ".json" };
     private readonly EntityTemplateLoader _loader = new();
-    private readonly ConcurrentDictionary<string, EntityTemplate> _entityRepository = new(StringComparer.InvariantCultureIgnoreCase);
+    private readonly ConcurrentDictionary<string, EntityTemplate> _entityRepository = new(StringComparer.OrdinalIgnoreCase);
 
     // Inverted tag index: tag -> template names. Built incrementally at load time so that
     // GetByTags avoids a full repository scan. Reflects tags as of load; post-load template
     // mutation (e.g. MergeWith) is not tracked.
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _tagIndex = new(StringComparer.InvariantCultureIgnoreCase);
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _tagIndex = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Gets the list of all template names present in the repository
@@ -86,7 +86,7 @@ public class EntityTemplateRepository
 
             if (matchingNames == null)
             {
-                matchingNames = new HashSet<string>(names.Keys, StringComparer.InvariantCultureIgnoreCase);
+                matchingNames = new HashSet<string>(names.Keys, StringComparer.OrdinalIgnoreCase);
             }
             else
             {
@@ -218,6 +218,8 @@ public class EntityTemplateRepository
     /// The template name is derived from the file name with only the last extension stripped
     /// (e.g. <c>template-only-tags.test.foobar.yaml</c> loads as <c>template-only-tags.test.foobar</c>).
     /// Extension matching is case-insensitive (<c>.yaml</c>, <c>.YAML</c>, <c>.json</c>, ...).
+    /// A file whose top level holds nothing but named blocks is a pack: each block loads as a template of its own under
+    /// the block's name, and the file name is not used. Loading a pack is atomic.
     /// </summary>
     /// <param name="templateFile">A file to load the template from</param>
     /// <exception cref="FileNotFoundException">Template file not found</exception>
@@ -234,15 +236,7 @@ public class EntityTemplateRepository
     {
         ArgumentGuard.ThrowIfNull(templateFile, nameof(templateFile));
 
-        var (templateName, template) = ParseTemplateFile(templateFile, new EntityTemplateLoader());
-
-        if (!_entityRepository.TryAdd(templateName, template))
-        {
-            throw new TemplateAlreadyExistsException(templateName);
-        }
-
-        template.MarkShared();
-        AddToTagIndex(templateName, template);
+        Commit(ParseTemplateFile(templateFile, new EntityTemplateLoader()));
     }
 
     /// <summary>
@@ -333,7 +327,7 @@ public class EntityTemplateRepository
         // dominates per-file cost, and instances are confined to one thread each, so no
         // thread-safety claim on the deserializer itself is needed.
         using var loaders = new ThreadLocal<EntityTemplateLoader>(() => new EntityTemplateLoader(), trackAllValues: false);
-        var parsed = new (string TemplateName, EntityTemplate Template)[files.Count];
+        var parsed = new IReadOnlyList<(string TemplateName, EntityTemplate Template)>[files.Count];
         var errors = new ConcurrentQueue<Exception>();
         Parallel.For(
             0,
@@ -359,8 +353,61 @@ public class EntityTemplateRepository
                 errors);
         }
 
-        // commit phase (sequential and pre-validated, so either all templates are added or none)
-        var batchNames = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+        Commit(parsed.SelectMany(templates => templates).ToList());
+    }
+
+    /// <summary>
+    /// Load all templates from a folder into the repository asynchronously.
+    /// The load is offloaded to the thread pool (parsing is CPU/IO bound) and is atomic:
+    /// on failure the repository is left unchanged, see <see cref="LoadTemplateFolder(string, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="templateFolder">Folder to load templates from</param>
+    /// <param name="cancellationToken">token to observe while loading</param>
+    /// <returns>a task that completes when all templates are loaded</returns>
+    public Task LoadTemplateFolderAsync(string templateFolder, CancellationToken cancellationToken = default) =>
+        Task.Run(() => LoadTemplateFolder(templateFolder, cancellationToken), cancellationToken);
+
+    private static bool HasValidExtension(string extension) =>
+        ValidExtensions.Contains(extension);
+
+    private static IEnumerable<FileInfo> EnumerateTemplateFiles(DirectoryInfo di) =>
+        di.EnumerateFiles("*", SearchOption.AllDirectories)
+            .Where(file => HasValidExtension(file.Extension));
+
+    private static IReadOnlyList<(string TemplateName, EntityTemplate Template)> ParseTemplateFile(FileInfo templateFile, EntityTemplateLoader loader)
+    {
+        if (!templateFile.Exists)
+        {
+            throw new FileNotFoundException("Template file not found", templateFile.FullName);
+        }
+
+        if (!HasValidExtension(templateFile.Extension))
+        {
+            throw new InvalidOperationException($"Template files must have either {string.Join("or", ValidExtensions)} extensions");
+        }
+
+        // note: the FileInfo overload (not the stream one) is used so that $ref paths resolve against the file's directory.
+        // The loader must not be shared across threads (YamlDotNet deserializer instances are not
+        // documented as thread-safe); folder loads pass one loader per worker thread, single-file
+        // loads pass a fresh instance.
+        var dot = templateFile.Name.LastIndexOf('.');
+        var templates = loader.LoadAllFrom(templateFile, dot < 0 ? templateFile.Name : templateFile.Name[..dot]);
+
+        foreach (var (templateName, template) in templates)
+        {
+            if (string.IsNullOrWhiteSpace(template.Name))
+            {
+                template.Name = templateName;
+            }
+        }
+
+        return templates;
+    }
+
+    // Sequential and pre-validated, so either all templates are added or none.
+    private void Commit(IReadOnlyList<(string TemplateName, EntityTemplate Template)> parsed)
+    {
+        var batchNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (templateName, _) in parsed)
         {
             if (!batchNames.Add(templateName) || _entityRepository.ContainsKey(templateName))
@@ -369,7 +416,7 @@ public class EntityTemplateRepository
             }
         }
 
-        var committed = new List<(string TemplateName, EntityTemplate Template)>(parsed.Length);
+        var committed = new List<(string TemplateName, EntityTemplate Template)>(parsed.Count);
         foreach (var (templateName, template) in parsed)
         {
             // Re-check under racing loads: another thread may have stored the same name
@@ -392,60 +439,12 @@ public class EntityTemplateRepository
         }
     }
 
-    /// <summary>
-    /// Load all templates from a folder into the repository asynchronously.
-    /// The load is offloaded to the thread pool (parsing is CPU/IO bound) and is atomic:
-    /// on failure the repository is left unchanged, see <see cref="LoadTemplateFolder(string, CancellationToken)"/>.
-    /// </summary>
-    /// <param name="templateFolder">Folder to load templates from</param>
-    /// <param name="cancellationToken">token to observe while loading</param>
-    /// <returns>a task that completes when all templates are loaded</returns>
-    public Task LoadTemplateFolderAsync(string templateFolder, CancellationToken cancellationToken = default) =>
-        Task.Run(() => LoadTemplateFolder(templateFolder, cancellationToken), cancellationToken);
-
-    private static bool HasValidExtension(string extension) =>
-        ValidExtensions.Contains(extension);
-
-    private static IEnumerable<FileInfo> EnumerateTemplateFiles(DirectoryInfo di) =>
-        di.EnumerateFiles("*", SearchOption.AllDirectories)
-            .Where(file => HasValidExtension(file.Extension));
-
-    private static (string TemplateName, EntityTemplate Template) ParseTemplateFile(FileInfo templateFile, EntityTemplateLoader loader)
-    {
-        if (!templateFile.Exists)
-        {
-            throw new FileNotFoundException("Template file not found", templateFile.FullName);
-        }
-
-        if (!HasValidExtension(templateFile.Extension))
-        {
-            throw new InvalidOperationException($"Template files must have either {string.Join("or", ValidExtensions)} extensions");
-        }
-
-        // note: the FileInfo overload (not the stream one) is used so that $ref paths resolve against the file's directory.
-        // The loader must not be shared across threads (YamlDotNet deserializer instances are not
-        // documented as thread-safe); folder loads pass one loader per worker thread, single-file
-        // loads pass a fresh instance.
-        var template = loader.LoadFrom(templateFile)
-            ?? throw new FailedToParseException(templateFile.FullName, "The template loaded as null, probably due to parsing errors. This is not supposed to happen and is likely a bug.");
-
-        var dot = templateFile.Name.LastIndexOf('.');
-        var templateName = dot < 0 ? templateFile.Name : templateFile.Name[..dot];
-
-        if (string.IsNullOrWhiteSpace(template.Name))
-        {
-            template.Name = templateName;
-        }
-
-        return (templateName, template);
-    }
-
     private void AddToTagIndex(string templateName, EntityTemplate template)
     {
         foreach (var tag in template.Tags)
         {
             _tagIndex
-                .GetOrAdd(tag, _ => new ConcurrentDictionary<string, byte>(StringComparer.InvariantCultureIgnoreCase))
+                .GetOrAdd(tag, _ => new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase))
                 .TryAdd(templateName, 0);
         }
     }

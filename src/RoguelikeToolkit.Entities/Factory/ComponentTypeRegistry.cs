@@ -38,7 +38,7 @@ namespace RoguelikeToolkit.Entities.Factory
 
         private static Dictionary<string, Type> BuildTypeRegistry()
         {
-            var typeRegistry = new Dictionary<string, Type>(StringComparer.InvariantCultureIgnoreCase);
+            var typeRegistry = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
 
             try
             {

@@ -29,7 +29,8 @@ Targets `net10.0` and `netstandard2.1` (Unity 2021.3+, IL2CPP-safe). MIT.
 
 ### 1. Define Templates
 
-Create a file named `templates.yaml` in your project containing your entity definitions:
+Create a file named `templates.yaml` in your project containing your entity definitions. A file that holds only named
+blocks, like this one, defines one template per block:
 
 ```yaml
 # A base template with generic components
@@ -57,7 +58,17 @@ Goblin:
       Max: 15 # Overrides the EnemyBase's Health Max value
 ```
 
-### 2. Loading Templates & Creating Entities
+### 2. Define Components
+
+Template values are written to properties; the class or struct name (or `[Component(Name = "...")]`) is the key used in templates:
+
+```csharp
+[Component] public class Health { public int Max { get; set; } public int Current { get; set; } }
+[Component] public class Speed { public int Value { get; set; } }
+[Component] public class Attack { public Dice? Damage { get; set; } }
+```
+
+### 3. Loading Templates & Creating Entities
 
 Load these templates and generate DefaultEcs entities easily:
 
@@ -74,6 +85,9 @@ repository.LoadTemplateFolder("path/to/my/templates");
 
 // Initialize the factory
 var factory = new EntityFactory(repository, world);
+
+// Optional: fail at startup if any template cannot be spawned
+factory.ValidateTemplates();
 
 // Create the entity!
 if (factory.TryCreate("Goblin", out Entity goblinEntity))
@@ -100,11 +114,23 @@ Wolf:
 
 OrcRider:
   Components:
-    Mount:
-      Type: "Wolf"
-  # Embeds the 'Wolf' template
+    Health:
+      Max: 20
+      Current: 20
+  # An empty block embeds the template of that name
   Wolf: {}
 ```
+
+Give the block content to describe the child in place, or `Inherits` to start from another template under a different
+name:
+
+```yaml
+Mount:
+  Inherits: [Wolf]
+  Tags: [Saddled]
+```
+
+An empty block whose name matches no template fails when the parent is compiled.
 
 ### Querying Templates
 
@@ -118,8 +144,9 @@ var meleeEnemies = repository.GetByTags("AI", "CanMove");
 
 ### Spawning at Scale
 
-Inheritance is resolved once per template and cached, so spawning thousands of
-instances of the same blueprint stays flat:
+A template is compiled on its first spawn: inheritance is resolved, component types are looked up and values are
+converted once. Later spawns only create the entity and set its components. Struct components are the cheapest: as long as
+they hold nothing mutable, one prepared value is copied into each entity.
 
 ```csharp
 for (var i = 0; i < 2000; i++)
@@ -167,7 +194,9 @@ member type; enums (case-insensitive name or number); primitives, `string`, `dec
 TemplateValueParsers.Register(static s => Color.FromHex(s)); // thread-safe, last registration wins
 ```
 
-`Dice` is registered out of the box. Parsers run on every spawn, so cache inside the parser when the parsed value is
+An unquoted value keeps its text when the member is a `string` (`007`, `1.10`), and parsers receive that text too.
+
+`Dice` is registered out of the box. Register parsers before the first spawn. They run on every spawn, so cache inside the parser when the parsed value is
 immutable (the dice and script parsers share one instance per distinct source text).
 
 ### Scripts
@@ -224,7 +253,8 @@ behavior.Regen!.TryExecuteOn<Health>(host, goblin, ("amount", 2)); // writes the
 
 A template property that matches no component member (renamed property, field
 instead of property) warns instead of silently dropping. Hard failures (unknown
-component type, null value, cycles) throw with template + member context.
+component type, null value, cycles) throw with template + member context. A typo warns once per template, when it is compiled.
+`factory.ValidateTemplates()` compiles everything up front and reports all broken templates in one `AggregateException`.
 
 ```csharp
 using RoguelikeToolkit.Entities;
@@ -255,14 +285,17 @@ is left unchanged:
 await repository.LoadTemplateFolderAsync("Mods/Extra", cancellationToken);
 ```
 
-There is no unload: hot-reload a mod by loading it into a fresh
-`EntityTemplateRepository` + `EntityFactory` pair and dropping the old one.
+To hot-reload a whole mod, load it into a fresh `EntityTemplateRepository` + `EntityFactory` pair and drop the old one.
+For a single template use `repository.RemoveTemplate(name)`, load the new version, and call
+`factory.InvalidateEffectiveTemplateCache()`.
 
 ### Template Format
 
 Author in YAML (comments, readability), ship JSON or a packed single file for
 spawn-time loading — the same loader reads both (`.yaml` / `.json`,
-case-insensitive). Relative `$ref` / `$merge-ref` paths resolve against the
+case-insensitive). A file is either one template, named after the file, or a pack of named templates. It is a pack when
+its top level holds nothing but named blocks; any template property there (`Components`, `Tags`, `Inherits`, `Name`,
+`Description`, `$ref`, `$merge-ref`) makes it a single template whose blocks are embedded children. Relative `$ref` / `$merge-ref` paths resolve against the
 referencing file's directory.
 
 ## Unity / IL2CPP
@@ -345,7 +378,7 @@ Benchmarks (BenchmarkDotNet, allocation + time) catch perf/allocation regression
 the test suite includes stress tests (mass spawn, mass load, concurrent reads).
 See [benchmarks/README.md](benchmarks/README.md).
 
-Baseline (Apple M2, macOS Tahoe 26.3.1, .NET 10.0.12, BenchmarkDotNet 0.15.8;
+Baseline (BenchmarkDotNet 0.15.8;
 spawn rows are per 100-entity batch, resolve rows per single cold resolve + 1 spawn):
 
 | Benchmark | Mean | Allocated |
@@ -353,11 +386,14 @@ spawn rows are per 100-entity batch, resolve rows per single cold resolve + 1 sp
 | `Load_200_Templates` | 11.54 ms | 5.02 MB |
 | `BulkLoad_Then_QueryByTag` | 10.10 ms | 4.76 MB |
 | `FolderLoad_200_Files` | 9.56 ms | 6.63 MB |
-| `Resolve_Cold_SingleLevel` | 2.22 ms | 20.28 KB |
-| `Resolve_Cold_TwoLevel` | 3.32 ms | 27.70 KB |
-| `Spawn_Simple` | 6.84 ms | 1.30 MB |
-| `Spawn_WithEmbedded` | 5.40 ms | 1.20 MB |
-| `Spawn_ManyComponents` | 13.00 ms | 2.12 MB |
+| `Resolve_Cold_SingleLevel` | 69.59 us | 6.77 KB |
+| `Resolve_Cold_TwoLevel` | 52.25 us | 9.23 KB |
+| `Spawn_Simple` | 155.2 us | 46.13 KB |
+| `Spawn_WithEmbedded` | 373.6 us | 118.78 KB |
+| `Spawn_ManyComponents` | 232.6 us | 64.31 KB |
+
+The `Load` rows were measured on Apple M2 (macOS, .NET 10.0.12), the `Resolve` and `Spawn` rows on a 4-core Xeon 2.10 GHz
+(Linux, .NET 10.0.16). Do not compare times between the two groups; allocations are comparable.
 
 ## Releases
 

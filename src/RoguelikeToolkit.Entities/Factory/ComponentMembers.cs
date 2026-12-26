@@ -25,7 +25,7 @@ namespace RoguelikeToolkit.Entities.Factory
 
         private ComponentMembers(Type type)
         {
-            _byName = new Dictionary<string, Member>(StringComparer.InvariantCultureIgnoreCase);
+            _byName = new Dictionary<string, Member>(StringComparer.OrdinalIgnoreCase);
 
             // Walk the hierarchy explicitly: GetProperties(NonPublic) does not return private members of base types.
             for (var current = type; current != null && current != typeof(object) && current != typeof(ValueType); current = current.BaseType)

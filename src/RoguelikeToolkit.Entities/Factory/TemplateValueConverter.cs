@@ -1,4 +1,5 @@
 using System.Globalization;
+using RoguelikeToolkit.Entities.Repository;
 
 namespace RoguelikeToolkit.Entities.Factory
 {
@@ -34,18 +35,21 @@ namespace RoguelikeToolkit.Entities.Factory
             var targetType = Nullable.GetUnderlyingType(destType) ?? destType;
             var sourceType = value.GetType();
 
-            if (value is string text)
+            if (targetType == typeof(string) && IsSimple(sourceType))
             {
-                if (TemplateValueParsers.TryGet(targetType, out var parse))
-                {
-                    return parse(text) ?? throw new InvalidOperationException(
-                        $"The template value parser registered for '{targetType.FullName}' returned null for '{text}'.");
-                }
+                return ScalarSourceText.Get(value);
+            }
 
-                if (TryParseWellKnown(text, targetType, out var parsed))
-                {
-                    return parsed;
-                }
+            if (IsSimple(sourceType) && TemplateValueParsers.TryGet(targetType, out var parse))
+            {
+                var source = ScalarSourceText.Get(value);
+                return parse(source) ?? throw new InvalidOperationException(
+                    $"The template value parser registered for '{targetType.FullName}' returned null for '{source}'.");
+            }
+
+            if (value is string text && TryParseWellKnown(text, targetType, out var parsed))
+            {
+                return parsed;
             }
 
             if (targetType.IsEnum)
@@ -65,6 +69,12 @@ namespace RoguelikeToolkit.Entities.Factory
 
             if (IsSimple(targetType) && (value is string || IsSimple(sourceType)))
             {
+                // YAML types "1.1" as a float; widening that yields 1.10000002, so read the number as it was written
+                if (value is float && TryParseWider(ScalarSourceText.Get(value), targetType, out var precise))
+                {
+                    return precise;
+                }
+
                 if (IsIntegral(targetType) && IsFractional(sourceType) && !IsWholeNumber(value))
                 {
                     throw new FormatException(
@@ -111,6 +121,24 @@ namespace RoguelikeToolkit.Entities.Factory
             }
 
             return true;
+        }
+
+        private static bool TryParseWider(string text, Type targetType, out object result)
+        {
+            if (targetType == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var asDouble))
+            {
+                result = asDouble;
+                return true;
+            }
+
+            if (targetType == typeof(decimal) && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var asDecimal))
+            {
+                result = asDecimal;
+                return true;
+            }
+
+            result = null!;
+            return false;
         }
 
         private static InvalidCastException Unsupported(object value, Type destType) =>

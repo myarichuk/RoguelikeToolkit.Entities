@@ -5,11 +5,11 @@ namespace RoguelikeToolkit.Entities.Components
     /// <summary>
     /// The component holds tags of a certain <see cref="Entity"/>.
     /// </summary>
-    internal record struct TagsComponent : IValueComponent<HashSet<string>>
+    internal record struct TagsComponent : IValueComponent<ISet<string>>
     {
         /// <summary>
         /// gets or sets the value of the component.
         /// </summary>
-        public HashSet<string> Value { get; set; }
+        public ISet<string> Value { get; set; }
     }
 }

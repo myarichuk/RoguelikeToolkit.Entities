@@ -21,6 +21,11 @@ namespace RoguelikeToolkit.Entities.Factory
         private static readonly ConcurrentDictionary<Type, ComponentAccessor> Cache = new();
 
         /// <summary>
+        /// Gets a value indicating whether the component is a value type without any references in it.
+        /// </summary>
+        public abstract bool IsReferenceFree { get; }
+
+        /// <summary>
         /// Checks whether the entity has the component.
         /// </summary>
         /// <param name="entity">entity to check</param>
@@ -49,13 +54,19 @@ namespace RoguelikeToolkit.Entities.Factory
         public abstract void Set(in Entity entity, object componentInstance);
 
         /// <summary>
-        /// Sets a global component: the world's copy is set when absent (first write wins), then the entity is linked to it.
+        /// Links the entity to the world's copy of the component, if the world has one.
         /// </summary>
         /// <param name="world">world that owns the shared copy</param>
         /// <param name="entity">entity to link</param>
+        /// <returns>false if the world has no such component</returns>
+        public abstract bool TryLinkToWorld(World world, in Entity entity);
+
+        /// <summary>
+        /// Sets the world's copy of the component.
+        /// </summary>
+        /// <param name="world">world to modify</param>
         /// <param name="componentInstance">boxed component of the accessor's type</param>
-        /// <returns>true if this call set the world's copy, false if one already existed</returns>
-        public abstract bool SetGlobal(World world, in Entity entity, object componentInstance);
+        public abstract void SetOnWorld(World world, object componentInstance);
 
         /// <summary>
         /// Returns the cached accessor for <paramref name="componentType"/>, creating it on first use.
