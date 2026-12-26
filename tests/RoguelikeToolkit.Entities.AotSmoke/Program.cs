@@ -1,6 +1,7 @@
 using DefaultEcs;
 using RoguelikeToolkit.Entities;
 using RoguelikeToolkit.Entities.Components;
+using RoguelikeToolkit.Entities.Extensions;
 using RoguelikeToolkit.Entities.Factory;
 using RoguelikeToolkit.Entities.Repository;
 using RoguelikeToolkit.Entities.Scripting.Jint;
@@ -64,6 +65,7 @@ Check(factory.TryCreate("Goblin", out var goblin), "spawn Goblin");
 // inheritance overrides whole components (shallow merge), so Current is not inherited
 Check(goblin.Get<Health>().Max == 15 && goblin.Get<Health>().Current == 0, "struct component + inheritance override");
 Check(goblin.Get<Speed>().Value == 5, "value component");
+Check(goblin.HasTags(new[] { "AI", "Goblin" }), "template tags on the entity");
 Check(goblin.Get<Stats>().Strength == 3 && goblin.Get<Stats>().Nested.Luck == 7 && goblin.Get<Stats>().Nested.Label == "lucky", "nested struct");
 Check(goblin.Get<Inventory>().Gold == 12 && goblin.Get<Inventory>().Bag?.Slots == 4, "class component + nested class");
 Check(goblin.Get<Weapon>().Damage != null, "dice conversion");

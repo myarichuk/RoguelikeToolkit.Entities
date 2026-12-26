@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DefaultEcs;
 
 namespace RoguelikeToolkit.Entities.Factory
@@ -8,6 +9,9 @@ namespace RoguelikeToolkit.Entities.Factory
     /// <typeparam name="T">component type</typeparam>
     internal sealed class ComponentAccessor<T> : ComponentAccessor
     {
+        /// <inheritdoc />
+        public override bool IsReferenceFree => !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
         /// <inheritdoc />
         public override bool Has(in Entity entity) => entity.Has<T>();
 
@@ -25,16 +29,19 @@ namespace RoguelikeToolkit.Entities.Factory
             entity.Set((T)componentInstance);
 
         /// <inheritdoc />
-        public override bool SetGlobal(World world, in Entity entity, object componentInstance)
+        public override bool TryLinkToWorld(World world, in Entity entity)
         {
-            var isFirstWrite = !world.Has<T>();
-            if (isFirstWrite)
+            if (!world.Has<T>())
             {
-                world.Set((T)componentInstance);
+                return false;
             }
 
             entity.SetSameAsWorld<T>();
-            return isFirstWrite;
+            return true;
         }
+
+        /// <inheritdoc />
+        public override void SetOnWorld(World world, object componentInstance) =>
+            world.Set((T)componentInstance);
     }
 }

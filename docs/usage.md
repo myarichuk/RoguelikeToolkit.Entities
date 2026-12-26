@@ -22,8 +22,10 @@ var factory = new EntityFactory(repository, world);
 if (factory.TryCreate("goblin", out var entity)) { /* ... */ }
 ```
 
-Inheritance is resolved once per template and cached (shared read-only result); children spawn by
-recursing into direct children and are linked with `SetAsParentOf`. Components are built per spawn:
+Each template is compiled into a spawn plan on first use (inheritance resolved, component types looked up, values
+converted), together with its children, which are linked with `SetAsParentOf`. If a spawn throws, the partially built entity
+and its children are removed from the world. `factory.ValidateTemplates()` compiles everything up front. Components are
+never shared between entities:
 dice strings and scripts share one parsed, immutable instance per distinct source (scripts hold no
 execution state; the `ScriptHost` passed at execution does). Global components are first-write-wins: the first spawned
 entity sets the world's copy, later spawns link to it.
@@ -63,14 +65,15 @@ repository left unchanged:
 await repository.LoadTemplateFolderAsync("Mods/Extra", cancellationToken);
 ```
 
-There is no unload: to hot-reload a mod, load it into a fresh `EntityTemplateRepository`
-(+ `EntityFactory`) and drop the old pair. If you mutate an already-loaded template in place,
+To hot-reload a mod, load it into a fresh `EntityTemplateRepository` (+ `EntityFactory`) and drop the old pair, or replace
+single templates with `RemoveTemplate` + `LoadTemplate`. If you replace or mutate an already-loaded template in place,
 call `factory.InvalidateEffectiveTemplateCache()`; plain loading never needs it.
 
 ## Template format (YAML vs JSON)
 
 Write YAML for authoring (comments, anchors, readability), ship JSON (or a packed single file) for
 spawn-time loading — the same loader reads both (`.yaml`/`.json`, extension case-insensitive).
+A file whose top level holds only named blocks is a pack: one template per block.
 Only the last extension is stripped, so `boss.final.yaml` loads as `boss.final`. Relative
 `$ref` / `$merge-ref` paths resolve against the referencing file's directory.
 

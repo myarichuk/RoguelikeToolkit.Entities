@@ -27,7 +27,7 @@ namespace RoguelikeToolkit.Entities.Factory
     {
         private readonly TryGetTemplateByName _tryGetByName;
         private readonly ConcurrentDictionary<string, EntityTemplate> _namedEffectiveCache =
-            new(StringComparer.InvariantCultureIgnoreCase);
+            new(StringComparer.OrdinalIgnoreCase);
 
         private readonly ConcurrentDictionary<EntityTemplate, EntityTemplate> _unnamedEffectiveCache =
             new(ReferenceEqualityComparer<EntityTemplate>.Instance);

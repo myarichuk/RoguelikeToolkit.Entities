@@ -225,10 +225,10 @@ internal class EntityTemplateLoader
         Convert.ToString(key, CultureInfo.InvariantCulture) ?? string.Empty;
 
     private static bool IsRefMetaProperty(string key) =>
-        key.Equals("$ref", StringComparison.InvariantCultureIgnoreCase);
+        key.Equals("$ref", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsMergeRefMetaProperty(string key) =>
-        key.Equals("$merge-ref", StringComparison.InvariantCultureIgnoreCase);
+        key.Equals("$merge-ref", StringComparison.OrdinalIgnoreCase);
 
     private static string ResolveReferencePath(string referencedPath, string? baseDirectory)
     {

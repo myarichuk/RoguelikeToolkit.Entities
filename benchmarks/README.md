@@ -35,7 +35,7 @@ entity or per template before merging.
 
 ## Baseline
 
-Apple M2, macOS Tahoe 26.3.1, .NET 10.0.12, BenchmarkDotNet 0.15.8. Spawn means are per
+BenchmarkDotNet 0.15.8. Spawn means are per
 100-entity batch; resolve means are per single cold resolve + 1 spawn.
 
 | Benchmark | Mean | Allocated |
@@ -43,8 +43,11 @@ Apple M2, macOS Tahoe 26.3.1, .NET 10.0.12, BenchmarkDotNet 0.15.8. Spawn means 
 | `Load_200_Templates` | 11.54 ms | 5.02 MB |
 | `BulkLoad_Then_QueryByTag` | 10.10 ms | 4.76 MB |
 | `FolderLoad_200_Files` | 9.56 ms | 6.63 MB |
-| `Resolve_Cold_SingleLevel` | 2.22 ms | 20.28 KB |
-| `Resolve_Cold_TwoLevel` | 3.32 ms | 27.70 KB |
-| `Spawn_Simple` | 6.84 ms | 1.30 MB |
-| `Spawn_WithEmbedded` | 5.40 ms | 1.20 MB |
-| `Spawn_ManyComponents` | 13.00 ms | 2.12 MB |
+| `Resolve_Cold_SingleLevel` | 69.59 us | 6.77 KB |
+| `Resolve_Cold_TwoLevel` | 52.25 us | 9.23 KB |
+| `Spawn_Simple` | 155.2 us | 46.13 KB |
+| `Spawn_WithEmbedded` | 373.6 us | 118.78 KB |
+| `Spawn_ManyComponents` | 232.6 us | 64.31 KB |
+
+The `Load` rows were measured on Apple M2 (macOS, .NET 10.0.12), the `Resolve` and `Spawn` rows on a 4-core Xeon 2.10 GHz
+(Linux, .NET 10.0.16). Do not compare times between the two groups; allocations are comparable.

@@ -17,12 +17,12 @@ public class EntityTemplateRepository
 {
     private static readonly HashSet<string> ValidExtensions = new(StringComparer.OrdinalIgnoreCase) { ".yaml", ".json" };
     private readonly EntityTemplateLoader _loader = new();
-    private readonly ConcurrentDictionary<string, EntityTemplate> _entityRepository = new(StringComparer.InvariantCultureIgnoreCase);
+    private readonly ConcurrentDictionary<string, EntityTemplate> _entityRepository = new(StringComparer.OrdinalIgnoreCase);
 
     // Inverted tag index: tag -> template names. Built incrementally at load time so that
     // GetByTags avoids a full repository scan. Reflects tags as of load; post-load template
     // mutation (e.g. MergeWith) is not tracked.
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _tagIndex = new(StringComparer.InvariantCultureIgnoreCase);
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _tagIndex = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Gets the list of all template names present in the repository
@@ -86,7 +86,7 @@ public class EntityTemplateRepository
 
             if (matchingNames == null)
             {
-                matchingNames = new HashSet<string>(names.Keys, StringComparer.InvariantCultureIgnoreCase);
+                matchingNames = new HashSet<string>(names.Keys, StringComparer.OrdinalIgnoreCase);
             }
             else
             {
@@ -407,7 +407,7 @@ public class EntityTemplateRepository
     // Sequential and pre-validated, so either all templates are added or none.
     private void Commit(IReadOnlyList<(string TemplateName, EntityTemplate Template)> parsed)
     {
-        var batchNames = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+        var batchNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (templateName, _) in parsed)
         {
             if (!batchNames.Add(templateName) || _entityRepository.ContainsKey(templateName))
@@ -444,7 +444,7 @@ public class EntityTemplateRepository
         foreach (var tag in template.Tags)
         {
             _tagIndex
-                .GetOrAdd(tag, _ => new ConcurrentDictionary<string, byte>(StringComparer.InvariantCultureIgnoreCase))
+                .GetOrAdd(tag, _ => new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase))
                 .TryAdd(templateName, 0);
         }
     }
